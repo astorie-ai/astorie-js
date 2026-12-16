@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: corepack enable
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Type-check, test, build, publint, attw
+        run: pnpm --filter @astorie/client check
+
+      - name: e2e and acceptance against the mock (packages/api-mock)
+        run: |
+          set -euo pipefail
+          MOCK_QUIET=1 MOCK_PER_REQUEST_SPEND_LIMIT=none MOCK_BALANCE=100.000000 PORT=4011 node packages/api-mock/src/server.mjs > "$RUNNER_TEMP/mock.log" &
+          for _ in $(seq 50); do grep -q listening "$RUNNER_TEMP/mock.log" && break; sleep 0.1; done
+          export ASTORIE_E2E_BASE_URL=http://127.0.0.1:4011 ASTORIE_E2E_API_KEY=sk_test_mock
+          pnpm --filter @astorie/client exec vitest run test/e2e.test.ts
+          pnpm --filter @astorie/client exec vitest run test/acceptance.test.ts
+
+      - name: Clean consumer install of the packed tarball
+        run: |
+          set -euo pipefail
+          consumer="$RUNNER_TEMP/consumer"
+          mkdir -p "$consumer"
+          (cd packages/sdk-js && pnpm pack --pack-destination "$consumer")
+          cp packages/sdk-js/scripts/consumer-smoke.mjs "$consumer/"
+          cd "$consumer"
+          echo '{"name":"consumer","private":true,"type":"module"}' > package.json
+          npm install --no-audit --no-fund ./astorie-client-*.tgz
+          node "$GITHUB_WORKSPACE/packages/sdk-fixtures/stub-server.mjs" --port 4010 > stub.log &
+          for _ in $(seq 50); do grep -q listening stub.log && break; sleep 0.1; done
+          ASTORIE_BASE_URL=http://127.0.0.1:4010 ASTORIE_API_KEY=test-key-not-real node consumer-smoke.mjs

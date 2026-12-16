@@ -1,0 +1,105 @@
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: corepack enable
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Tag matches the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/sdk-js/package.json').version")"
+          test "$TAG" = "v$version"
+          grep -qxF "export const VERSION = \"$version\";" packages/sdk-js/src/version.ts
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @astorie/client check
+
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          cd packages/sdk-js && pnpm pack --pack-destination "$RUNNER_TEMP/package"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to npm
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+
+      - run: npm publish ./package/*.tgz --provenance --access public
+
+  verify:
+    name: Install the published version
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install from npm and run it
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          for attempt in $(seq 1 20); do
+            if npm view "@astorie/client@$version" version >/dev/null 2>&1; then break; fi
+            test "$attempt" -lt 20
+            sleep 15
+          done
+          dir="$(mktemp -d)"
+          cd "$dir"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "@astorie/client@$version"
+          node --input-type=module -e "import { Astorie, VERSION } from '@astorie/client'; if (VERSION !== process.argv[1] || typeof Astorie !== 'function') process.exit(1)" "$version"
+          node -e "const { Astorie } = require('@astorie/client'); if (typeof Astorie !== 'function') process.exit(1)"
+          npx --no-install astorie --version | grep -qxF "$version"

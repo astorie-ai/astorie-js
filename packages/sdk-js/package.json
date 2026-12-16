@@ -1,0 +1,62 @@
+{
+  "name": "@astorie/client",
+  "version": "0.9.1",
+  "description": "Official JavaScript/TypeScript client for the Astorie public API (/v1)",
+  "license": "MIT",
+  "homepage": "https://astorie.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/astorie-ai/astorie-js.git",
+    "directory": "packages/sdk-js"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "bin": {
+    "astorie": "dist/cli.js"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint:package": "publint && attw --pack .",
+    "check": "pnpm typecheck && pnpm build && pnpm test && pnpm lint:package"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@types/node": "24.13.3",
+    "publint": "0.3.25",
+    "standardwebhooks": "1.0.0",
+    "tsup": "8.5.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.11"
+  }
+}
