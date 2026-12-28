@@ -67,6 +67,8 @@ function invoke(client: Astorie, call: Case["call"]): Promise<unknown> {
       return client.listModels();
     case "get_account":
       return client.getAccount();
+    case "get_usage":
+      return client.getUsage(pick({ start: "start", end: "end" }));
     case "get_balance":
       return client.getBalance();
     case "create_file":

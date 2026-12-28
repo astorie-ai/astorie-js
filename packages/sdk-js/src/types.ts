@@ -46,6 +46,8 @@ export interface JobBilling {
   state: OpenString<"reserved" | "settling" | "settled" | "released" | "disputed" | "reversed">;
   pricing_mode?: string;
   quote_id?: string | null;
+  list_amount?: string;
+  discount_percent?: number;
   quoted_amount?: string | null;
   accepted_max_charge_amount: string;
   reserved_amount: string;
@@ -112,6 +114,7 @@ export interface CatalogModel {
   output_schema: Record<string, unknown> | null;
   /** `null` when not offered. */
   price: { currency: string; amount: string; unit: string } | null;
+  providers?: ModelProvider[];
   [key: string]: unknown;
 }
 
@@ -121,6 +124,22 @@ export interface ModelList {
   object: string;
   data: CatalogModel[];
   request_id: string;
+  [key: string]: unknown;
+}
+
+export interface ModelProvider {
+  name: string;
+  legal_name: string | null;
+  reseller: boolean;
+  upstream_company: string | null;
+  region: string;
+  storage_region: string;
+  input_retention_days: number | "unknown";
+  output_retention_days: number | "unknown";
+  used_for_training: OpenString<"yes" | "no" | "unknown">;
+  note: string | null;
+  source_urls: string[];
+  checked_on: string;
   [key: string]: unknown;
 }
 
@@ -135,6 +154,7 @@ export interface Model {
   output_count?: number;
   pricing?: Record<string, unknown>;
   policy_version?: string;
+  providers?: ModelProvider[];
   [key: string]: unknown;
 }
 
@@ -152,6 +172,8 @@ export interface Quote {
   status: string;
   model: string;
   currency: string;
+  list_amount?: string;
+  discount_percent?: number;
   quoted_amount: string;
   max_charge_amount: string;
   expires_at: string;
@@ -188,6 +210,31 @@ export interface LedgerPage {
   snapshot_seq?: number;
   next_after_seq?: number;
   has_more: boolean;
+  [key: string]: unknown;
+}
+
+export interface UsageRow {
+  date: string;
+  model: string;
+  api_key_id: string;
+  api_key_name: string;
+  api_key_last_four: string;
+  api_key_revoked: boolean;
+  jobs: number;
+  spend: string;
+  [key: string]: unknown;
+}
+
+export interface UsageReport {
+  api_version: string;
+  object: string;
+  start: string;
+  end: string;
+  currency: string;
+  snapshot_seq?: number;
+  total_spend: string;
+  total_jobs: number;
+  data: UsageRow[];
   [key: string]: unknown;
 }
 

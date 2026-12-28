@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 
 import { Astorie } from "./client";
 import { APIConnectionError, APIStatusError, AstorieError } from "./errors";
-import type { Job } from "./types";
+import type { ErrorDetail, Job } from "./types";
 import { VERSION } from "./version";
 
 const USAGE = `Usage: astorie <command> [options]
@@ -20,6 +20,8 @@ Commands:
   result <job_id> [--download <dir>]       Show a job's output URLs, optionally saving the files
   cancel <job_id>                          Cancel a job (after dispatch it may still be charged)
   balance                                  Show the wallet balance
+  usage [--start <date>] [--end <date>]    Show charged spend per UTC day, model and key
+                                           (YYYY-MM-DD, --end not included; default last 30 days)
 
 Options: --json prints the raw API response. --version prints the CLI version.
 Environment: ASTORIE_API_KEY, ASTORIE_BASE_URL (e.g. https://astorie.ai/api/gateway).
@@ -49,8 +51,27 @@ async function readInput(value: string | undefined): Promise<Record<string, unkn
   return parsed as Record<string, unknown>;
 }
 
+function allowedText(limit: unknown): string {
+  if (typeof limit !== "object" || limit === null) return "";
+  const { allowed, min, max } = limit as { allowed?: unknown; min?: unknown; max?: unknown };
+  const parts = [
+    ...(Array.isArray(allowed) && allowed.length > 0 ? [`allowed: ${allowed.map(String).join(", ")}`] : []),
+    ...(typeof min === "number" ? [`min: ${min}`] : []),
+    ...(typeof max === "number" ? [`max: ${max}`] : []),
+  ];
+  return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+}
+
+function detailLines(details: ErrorDetail[] | undefined): string[] {
+  return (details ?? []).map(({ field, reason, message, limit }) => {
+    const text = typeof message === "string" && message ? message : reason;
+    return `  ${[field, text].filter(Boolean).join(": ")}${allowedText(limit)}`;
+  });
+}
+
 function jobLine(job: Job): string {
-  return `${job.id} ${job.status}`;
+  const line = `${job.id} ${job.status}`;
+  return job.error ? [line, `${job.error.code}: ${job.error.message}`, ...detailLines(job.error.details)].join("\n") : line;
 }
 
 async function download(job: Job, dir: string): Promise<string[]> {
@@ -80,6 +101,8 @@ async function run(argv: string[]): Promise<void> {
       "idempotency-key": { type: "string" },
       wait: { type: "boolean" },
       download: { type: "string" },
+      start: { type: "string" },
+      end: { type: "string" },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean" },
@@ -89,7 +112,7 @@ async function run(argv: string[]): Promise<void> {
   if (values.version) return void console.log(VERSION);
   if (values.help || command === undefined) throw new UsageError("");
   const needsArg = ["quote", "submit", "status", "result", "cancel"].includes(command);
-  if (!["models", "balance"].includes(command) && !needsArg) throw new UsageError(`unknown command: ${command}`);
+  if (!["models", "balance", "usage"].includes(command) && !needsArg) throw new UsageError(`unknown command: ${command}`);
   if (needsArg ? arg === undefined || extra.length > 0 : arg !== undefined) {
     throw new UsageError(`wrong number of arguments for ${command}`);
   }
@@ -137,6 +160,14 @@ async function run(argv: string[]): Promise<void> {
       const balance = await client.getBalance();
       return print(balance, `available ${balance.available_amount} ${balance.currency}, reserved ${balance.reserved_amount}, debt ${balance.debt_amount}`);
     }
+    case "usage": {
+      const usage = await client.getUsage({
+        ...(values.start !== undefined && { start: values.start }),
+        ...(values.end !== undefined && { end: values.end }),
+      });
+      const rows = usage.data.map((r) => `${r.date}  ${r.model}  ${r.api_key_name} (...${r.api_key_last_four})  jobs ${r.jobs}  ${r.spend} ${usage.currency}`);
+      return print(usage, [...rows, `total ${usage.total_spend} ${usage.currency}, jobs ${usage.total_jobs}, ${usage.start} to ${usage.end} (end not included)`].join("\n"));
+    }
   }
 }
 
@@ -148,6 +179,7 @@ run(process.argv.slice(2)).catch((error: unknown) => {
   } else if (error instanceof APIStatusError) {
     printIdempotencyKey(error);
     console.error(`${error.code ?? `http_${error.status}`}: ${error.message}${error.requestId === undefined ? " (request_id none)" : ""}`);
+    for (const line of detailLines(error.details)) console.error(line);
     process.exitCode = 1;
   } else {
     printIdempotencyKey(error);

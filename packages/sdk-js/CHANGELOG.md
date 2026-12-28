@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.9.1 — unreleased
+## 0.9.2 — 2026-12-28
+
+- `Quote` and `JobBilling` carry `list_amount` and `discount_percent`: the price before the
+  account's discount, and the discount itself.
+- `getUsage({ start, end })` and `astorie usage`: charged spend per UTC day, model and API key
+  (`GET /v1/usage`). `UsageReport` and `UsageRow` types.
+- The `astorie` CLI says what is wrong: an API error lists each field and what is allowed, and
+  `status`, `result`, `cancel` and `submit --wait` print the reason of a failed job.
+- `ModelProvider` type and the optional `providers` list on `Model` and `CatalogModel`.
+
+## 0.9.1
 
 First public release, against the API v0.1 draft contract (revision `0.1.6-draft`).
 Base URL is required: pass it or set `ASTORIE_BASE_URL` (today

@@ -113,6 +113,7 @@ const endpoints = [
   ["capabilities (getModel)", async () => (await client.getModel(IMAGE_MODEL), "answered")],
   ["job list (listJobs)", async () => (await client.listJobs({ limit: 1 }), "answered")],
   ["ledger (listLedger)", async () => (await client.listLedger({ limit: 1 }), "answered")],
+  ["usage (getUsage)", async () => (await client.getUsage(), "answered")],
   [
     "file allocation, one per account (createFile)",
     async () => {

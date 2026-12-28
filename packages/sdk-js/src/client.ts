@@ -24,6 +24,7 @@ import {
   type Page,
   type Quote,
   type Submission,
+  type UsageReport,
 } from "./types";
 import { VERSION } from "./version";
 
@@ -393,6 +394,10 @@ export class Astorie {
       path: "/v1/ledger",
       query: { after_seq: options.afterSeq, through_seq: options.throughSeq, limit: options.limit },
     });
+  }
+
+  getUsage(options: { start?: string; end?: string } = {}): Promise<UsageReport> {
+    return this.#send({ method: "GET", path: "/v1/usage", query: { start: options.start, end: options.end } });
   }
 
   // -- transport ----------------------------------------------------------------------------
