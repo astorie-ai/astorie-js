@@ -11,7 +11,7 @@ bundled types, no runtime dependencies (uses the global `fetch`).
 npm install @astorie/client
 ```
 
-Current version: **0.9.1**.
+Current version: **0.9.2**.
 
 **Base URL is required.** There is no default yet: pass `baseURL` or set
 `ASTORIE_BASE_URL=https://astorie.ai/api/gateway` (the client appends `/v1/...`).
@@ -27,9 +27,9 @@ Billing and create an API key with the `jobs:create` and `jobs:read` scopes.
 Three commands, from a shell:
 
 ```bash
-npm install --global @astorie/client@0.9.1
+npm install --global @astorie/client@0.9.2
 export ASTORIE_API_KEY=ast_gw_... ASTORIE_BASE_URL=https://astorie.ai/api/gateway
-astorie submit blackforestlabs/flux-3-image --input '{"prompt":"A red chair on a white background","resolution":"1k"}' --max-charge 0.10 --wait
+astorie submit google/nano-banana-2 --input '{"prompt":"A red chair on a white background","aspect_ratio":"1:1","resolution":"1K","output_format":"png"}' --max-charge 0.10 --wait
 ```
 
 `--wait` prints the job ID and its final status; `astorie result <job_id>` prints the image URL.
@@ -42,8 +42,8 @@ import { Astorie } from "@astorie/client";
 const client = new Astorie(); // reads ASTORIE_API_KEY and ASTORIE_BASE_URL
 
 const { job } = await client.run(
-  "blackforestlabs/flux-3-image",
-  { prompt: "A red chair on a white background", resolution: "1k" },
+  "google/nano-banana-2",
+  { prompt: "A red chair on a white background", aspect_ratio: "1:1", resolution: "1K", output_format: "png" },
   { maxChargeAmount: "0.100000" }, // your spending ceiling, a decimal string
 );
 
@@ -58,17 +58,22 @@ if (job.status === "succeeded") {
 
 | Method | `/v1` call |
 |---|---|
-| `listModels()` / `getModel(model)` | `GET /v1/models`, `GET /v1/capabilities?model=<model ID>` (the exact ID from `listModels()`, e.g. `blackforestlabs/flux-3-image`) |
+| `listModels()` / `getModel(model)` | `GET /v1/models`, `GET /v1/capabilities?model=<model ID>` (the exact ID from `listModels()`, e.g. `google/nano-banana-2`) |
 | `quote(model, input)` / `getQuote(id)` | `POST /v1/quotes` (optional price preview), `GET /v1/quotes/{id}` |
-| `submit(model, input, { maxChargeAmount, idempotencyKey, quoteId, clientReferenceId })` | `POST /v1/jobs` → `{ job, idempotencyKey, replayed }` |
+| `submit(model, input, { maxChargeAmount, idempotencyKey, quoteId, clientReferenceId, webhookUrl })` | `POST /v1/jobs` → `{ job, idempotencyKey, replayed }` |
 | `getJob(id)` / `listJobs({ limit, cursor })` | `GET /v1/jobs/{id}`, `GET /v1/jobs` |
 | `cancel(id)` | `POST /v1/jobs/{id}/cancel` → the job |
 | `wait(id, { timeoutMs, pollIntervalMs })` | polls `getJob` until `succeeded` / `failed` / `canceled` |
 | `run(model, input, options)` | `submit` then `wait`, same job and key |
 | `getAccount()` / `getBalance()` / `listLedger({ afterSeq, limit })` | account reads |
+| `getUsage({ start, end })` | charged spend per UTC day, model and API key (`YYYY-MM-DD`, `end` not included). **From 0.9.2** |
 | `uploadFile(data, { filename, mimeType, idempotencyKey })` | `POST /v1/files`, then PUT the bytes to storage → `{ file, idempotencyKey, replayed }` |
 | `createFile({ filename, mimeType, sizeBytes, idempotencyKey })` | `POST /v1/files` only (allocation; you PUT the bytes yourself) |
 | `downloadAsset(asset \| url, { timeoutMs })` | GET a result asset's `url` → `Uint8Array` |
+
+`getBalance()`, `listLedger()` and `getUsage()` need a key with the `wallet:read` scope. A console
+key has it only if an owner turned on **May read balance and usage** when creating it. Any other key
+gets `403 scope_denied`. You can also open Billing in the console.
 
 ## Input files
 
@@ -82,8 +87,14 @@ const { file } = await client.uploadFile(await readFile("chair.png"), {
   mimeType: "image/png", // sent as given; the SDK never guesses it
 });
 await client.run(
-  "blackforestlabs/flux-3-image",
-  { prompt: "The same chair in blue", resolution: "1k", images: [{ file_id: file.file_id }] },
+  "google/nano-banana-2",
+  {
+    prompt: "The same chair in blue",
+    aspect_ratio: "auto",
+    resolution: "1K",
+    output_format: "png",
+    images: [{ file_id: file.file_id }],
+  },
   { maxChargeAmount: "0.100000" },
 );
 ```
@@ -104,7 +115,7 @@ sent to the asset host:
 ```ts
 import { writeFile } from "node:fs/promises";
 
-const { job } = await client.run("blackforestlabs/flux-3-image", input, { maxChargeAmount: "0.100000" });
+const job = await client.getJob("job_...");
 await writeFile("result.png", await client.downloadAsset(job.output.assets[0]));
 ```
 
@@ -172,9 +183,11 @@ const event = await verifyWebhook(rawBody, request.headers, process.env.ASTORIE_
 It checks the HMAC-SHA256 signature in constant time, rejects timestamps more than
 `toleranceSeconds` (default 300) away, and throws `WebhookVerificationError` otherwise. During a
 secret rotation pass both secrets as an array. Delivery is at least once: dedupe on the
-`webhook-id` header, and call `getJob()` for fresh state since asset URLs in the body may expire.
+`webhook-id` header. Retries send the same body, so an old event can be out of date, for example
+about billing. Read the job again with `getJob()`: the higher `version` is newer. Download files you
+want to keep.
 
-If `5xx` or retryable errors persist, check [status.astorie.ai](https://status.astorie.ai) for a
+If `5xx` or retryable errors persist, check the [status page](https://astorie.instatus.com) for a
 known incident before retrying further.
 
 ## CLI
@@ -185,18 +198,20 @@ The package installs an `astorie` command for the same flow from a shell:
 export ASTORIE_API_KEY=ast_gw_...
 export ASTORIE_BASE_URL=https://astorie.ai/api/gateway   # required; the client appends /v1/...
 astorie models
-astorie quote blackforestlabs/flux-3-image --input '{"prompt":"a red chair","resolution":"1k"}'
-astorie submit blackforestlabs/flux-3-image --input @input.json --max-charge 0.100000 --wait
+astorie quote google/nano-banana-2 --input '{"prompt":"a red chair","aspect_ratio":"1:1","resolution":"1K","output_format":"png"}'   # or --input @input.json
+astorie submit google/nano-banana-2 --input '{"prompt":"a red chair","aspect_ratio":"1:1","resolution":"1K","output_format":"png"}' --max-charge 0.100000 --wait
 astorie status job_...          # or: astorie jobs get job_...
 astorie result job_... --download ./out
 astorie cancel job_...
-astorie balance
+astorie balance                 # needs wallet:read, see Methods
+astorie usage --start 2026-12-01 --end 2027-01-01   # needs wallet:read; from 0.9.2
 ```
 
 `submit` never defaults `--max-charge`; it prints the `Idempotency-Key` to stderr, and running it
 again with `--idempotency-key <that key>` returns the same job without paying twice. `--json`
 prints the raw API response, and `astorie --version` prints the CLI version. Exit codes: 0 ok, 1 API or network error (`code: message
-(request_id ...)` on stderr), 2 usage error.
+(request_id ...)` on stderr), 2 usage error. From 0.9.2 the lines below the error name
+each wrong field and what is allowed, and `astorie status` prints the reason of a failed job.
 
 ## Configuration
 

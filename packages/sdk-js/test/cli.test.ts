@@ -2,6 +2,8 @@
 // works on a fresh checkout) against packages/sdk-fixtures/stub-server.mjs, spawned exactly as e2e.test.ts does.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -48,6 +50,18 @@ describe("astorie CLI", { timeout: 30_000 }, () => {
     const balance = await cli(["balance", "--json"]);
     expect(balance.code).toBe(0);
     expect(JSON.parse(balance.stdout)).toMatchObject({ object: "balance" });
+  });
+
+  it("shows usage rows and the total, or the raw report with --json", async () => {
+    const usage = await cli(["usage", "--start", "2026-10-27", "--end", "2026-10-29"]);
+    expect(usage.code).toBe(0);
+    expect(usage.stdout.trim().split("\n")).toEqual([
+      "2026-10-27  demo/image-v1  production (...a1b2)  jobs 2  0.400000 USD",
+      "2026-10-28  demo/video-v1  staging (...c3d4)  jobs 1  0.500000 USD",
+      "total 0.900000 USD, jobs 3, 2026-10-27 to 2026-10-29 (end not included)",
+    ]);
+    const raw = await cli(["usage", "--json"]);
+    expect(JSON.parse(raw.stdout)).toMatchObject({ object: "usage_report", total_spend: "0.900000" });
   });
 
   it("quotes with --input @file and puts the max charge first", async () => {
@@ -99,6 +113,50 @@ describe("astorie CLI", { timeout: 30_000 }, () => {
     expect(unauthorized.stderr).toMatch(/^unauthorized: /);
   });
 
+  describe("reasons sent by the API", () => {
+    const details = [
+      { field: "input.resolution", reason: "invalid_value", message: "Must be one of the allowed values.", limit: { allowed: ["540p", "720p", "1080p"] } },
+      { field: "input.duration", reason: "out_of_range", limit: { min: 1, max: 16 } },
+    ];
+    const job = (id: string, error: unknown) => ({ id, status: error ? "failed" : "succeeded", error, output: { assets: [] } });
+    const jobs: Record<string, unknown> = {
+      job_input: job("job_input", { code: "invalid_input", message: "Invalid input. See details, then submit a new job.", retryable: false, details }),
+      job_plain: job("job_plain", { code: "generation_failed", message: "Generation failed. Submit a new job to retry.", retryable: true, details: [] }),
+      job_ok: job("job_ok", null),
+    };
+    const api = createServer((req, res) => {
+      const found = jobs[req.url!.split("/").pop()!];
+      res.writeHead(req.method === "GET" && found ? 200 : 400, { "content-type": "application/json" });
+      res.end(JSON.stringify(found && req.method === "GET" ? found : { error: { code: "invalid_input", message: "The model input is invalid.", retryable: false, details }, request_id: "req_1" }));
+    });
+    let env: Record<string, string>;
+    beforeAll(async () => {
+      await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+      env = { ASTORIE_BASE_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}` };
+    });
+    afterAll(() => {
+      api.close();
+    });
+    const detailText = ["  input.resolution: Must be one of the allowed values. (allowed: 540p, 720p, 1080p)", "  input.duration: out_of_range (min: 1, max: 16)"];
+
+    it("names each wrong field and what is allowed", async () => {
+      const wrong = await cli(["submit", IMAGE, "--input", INPUT, "--max-charge", "1.000000", "--idempotency-key", "k"], env);
+      expect(wrong.code).toBe(1);
+      expect(wrong.stderr.trimEnd().split("\n").slice(1)).toEqual(["invalid_input: The model input is invalid. (request_id req_1)", ...detailText]);
+    });
+
+    it("shows why a job failed, and leaves other jobs and --json as they were", async () => {
+      expect((await cli(["status", "job_input"], env)).stdout.trimEnd().split("\n")).toEqual([
+        "job_input failed",
+        "invalid_input: Invalid input. See details, then submit a new job.",
+        ...detailText,
+      ]);
+      expect((await cli(["status", "job_plain"], env)).stdout).toBe("job_plain failed\ngeneration_failed: Generation failed. Submit a new job to retry.\n");
+      expect((await cli(["status", "job_ok"], env)).stdout).toBe("job_ok succeeded\n");
+      expect(JSON.parse((await cli(["status", "job_input", "--json"], env)).stdout)).toEqual(jobs.job_input);
+    });
+  });
+
   it("prints the idempotency key when a submit fails after retries, so the job can be recovered", async () => {
     // __unavailable__ makes the stub answer 503 on every attempt; the client retries, then throws.
     const failed = await cli(["submit", IMAGE, "--input", JSON.stringify({ prompt: "__unavailable__" }), "--max-charge", "1.000000", "--idempotency-key", "recover-me"]);
@@ -127,7 +185,7 @@ describe("astorie CLI", { timeout: 30_000 }, () => {
   });
 
   it("exits 2 on usage errors", async () => {
-    for (const args of [["quote", IMAGE, "--input", "[1]"], ["quote", IMAGE, "--input", "{"], ["frobnicate"], [], ["status"], ["jobs"], ["jobs", "get"], ["balance", "--nope"]]) {
+    for (const args of [["quote", IMAGE, "--input", "[1]"], ["quote", IMAGE, "--input", "{"], ["frobnicate"], [], ["status"], ["jobs"], ["jobs", "get"], ["balance", "--nope"], ["usage", "2026-10-27"]]) {
       expect((await cli(args)).code, args.join(" ")).toBe(2);
     }
     const noKey = await cli(["balance"], { ASTORIE_API_KEY: "" });

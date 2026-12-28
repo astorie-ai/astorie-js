@@ -41,10 +41,13 @@ export type {
   Model,
   ModelCapabilities,
   ModelList,
+  ModelProvider,
   OpenString,
   Page,
   Quote,
   Submission,
+  UsageReport,
+  UsageRow,
 } from "./types";
 export { VERSION } from "./version";
 export { verifyWebhook } from "./webhooks";
